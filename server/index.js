@@ -11,14 +11,25 @@ dotenv.config()
 
 const app = express()
 const PORT = process.env.PORT || 4000
-const MONGODB_URI = process.env.MONGODB_URI
+let MONGODB_URI = process.env.MONGODB_URI
+let _mongoMemoryServer = null
 
-if (!MONGODB_URI) {
-	console.error('MONGODB_URI is not set. Configure server/.env or environment variable MONGODB_URI to point to your MongoDB Atlas or hosted DB.')
-	process.exit(1)
+async function ensureMongo() {
+	if (MONGODB_URI) return
+	// Start an in-memory MongoDB for local development when no URI provided
+	try {
+		const { MongoMemoryServer } = await import('mongodb-memory-server')
+		_mongoMemoryServer = await MongoMemoryServer.create()
+		MONGODB_URI = _mongoMemoryServer.getUri()
+		console.warn('No MONGODB_URI found — started in-memory MongoDB for development.')
+	} catch (e) {
+		console.error('Failed to start in-memory MongoDB. Set MONGODB_URI in .env to use a real MongoDB.', e)
+		process.exit(1)
+	}
 }
 
 async function main() {
+	await ensureMongo()
 	await mongoose.connect(MONGODB_URI, { dbName: process.env.MONGODB_DB || undefined })
 	console.log('Connected to MongoDB')
 
@@ -38,4 +49,10 @@ async function main() {
 main().catch((err) => {
 	console.error('Failed to start server', err)
 	process.exit(1)
+})
+
+process.on('SIGINT', async () => {
+	try { await mongoose.disconnect() } catch (e) { /* ignore */ }
+	if (_mongoMemoryServer) await _mongoMemoryServer.stop()
+	process.exit(0)
 })
